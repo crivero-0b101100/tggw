@@ -2,10 +2,9 @@ import os
 from typing import Dict, List, TypedDict
 
 from dotenv import load_dotenv
+from flask import Flask, jsonify, request
 from langgraph.graph import END, START, StateGraph
 from openai import AsyncOpenAI
-from telegram import Update
-from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, filters
 
 
 load_dotenv()
@@ -31,48 +30,47 @@ def build_graph(client: AsyncOpenAI, model: str):
     return graph.compile()
 
 
-async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if not update.message:
-        return
-    await update.message.reply_text("Send me anything and I'll reply using OpenAI.")
-
-
-async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if not update.message or not update.message.text:
-        return
-
-    user_text = update.message.text.strip()
-    if not user_text:
-        return
-
-    graph = context.application.bot_data["graph"]
-    state = {"messages": [{"role": "user", "content": user_text}]}
-
-    result = await graph.ainvoke(state)
-    reply = result["messages"][-1]["content"] if result.get("messages") else ""
-    await update.message.reply_text(reply or "(empty response)")
-
-
-def main() -> None:
-    telegram_token = os.getenv("TELEGRAM_BOT_TOKEN")
+def create_app() -> Flask:
     openai_key = os.getenv("OPENAI_API_KEY")
     model = os.getenv("OPENAI_MODEL", "gpt-5.3-codex")
 
-    if not telegram_token:
-        raise RuntimeError("Missing TELEGRAM_BOT_TOKEN in environment.")
     if not openai_key:
         raise RuntimeError("Missing OPENAI_API_KEY in environment.")
 
     client = AsyncOpenAI(api_key=openai_key)
     graph = build_graph(client, model)
 
-    app = Application.builder().token(telegram_token).build()
-    app.bot_data["graph"] = graph
+    app = Flask(__name__)
+    app.config["graph"] = graph
 
-    app.add_handler(CommandHandler("start", start_cmd))
-    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
+    @app.get("/health")
+    def health() -> Dict[str, str]:
+        return {"status": "ok"}
 
-    app.run_polling()
+    @app.post("/chat")
+    async def chat():
+        payload = request.get_json(silent=True) or {}
+        message = (payload.get("message") or "").strip()
+        messages = payload.get("messages")
+
+        if messages is None:
+            if not message:
+                return jsonify({"error": "message is required"}), 400
+            messages = [{"role": "user", "content": message}]
+
+        state = {"messages": messages}
+        result = await app.config["graph"].ainvoke(state)
+        reply = result["messages"][-1]["content"] if result.get("messages") else ""
+        return jsonify({"reply": reply, "messages": result.get("messages", [])})
+
+    return app
+
+
+def main() -> None:
+    app = create_app()
+    host = os.getenv("HOST", "0.0.0.0")
+    port = int(os.getenv("PORT", "8000"))
+    app.run(host=host, port=port)
 
 
 if __name__ == "__main__":
