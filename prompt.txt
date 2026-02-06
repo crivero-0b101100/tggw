@@ -1,0 +1,8 @@
+Product: Telegram Bot Backend
+
+Characteristics
+
+- Is an agent
+- Is using an agentic framework such as langgraph / langchain (up to you)
+- Connects to LLM provider "OPEN AI", using a frugal model such as "gpt-5.3-codex"
+- The bot user can ask anything (prompt) and bot will respond with the call from LLM
